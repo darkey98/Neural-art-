@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+
 import torch
 
 from flask import (
@@ -22,14 +24,35 @@ from utils.utils import adaptive_instance_normalization
 
 
 # ============================================================
+# PROJECT PATHS
+# ============================================================
+
+BASE_DIR = Path(__file__).resolve().parent
+
+UPLOAD_FOLDER = BASE_DIR / "static" / "uploads"
+EXAMPLES_FOLDER = BASE_DIR / "static" / "examples"
+
+VGG_MODEL_PATH = BASE_DIR / "vgg_normalised.pth"
+DECODER_MODEL_PATH = (
+    BASE_DIR
+    / "experiment"
+    / "trial3"
+    / "decoder_final.pth"
+)
+
+
+# ============================================================
 # FLASK CONFIGURATION
 # ============================================================
 
 app = Flask(__name__)
 
-app.config["SECRET_KEY"] = "supersecretkey"
+app.config["SECRET_KEY"] = os.environ.get(
+    "SECRET_KEY",
+    "dev-secret-key-change-this"
+)
 
-app.config["UPLOAD_FOLDER"] = "static/uploads"
+app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
 
 app.config["ALLOWED_EXTENSIONS"] = {
     "png",
@@ -37,9 +60,34 @@ app.config["ALLOWED_EXTENSIONS"] = {
     "jpeg"
 }
 
+# Maximum upload size: 20 MB
+app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
+
 Bootstrap(app)
 
-os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+# Create upload directory if it doesn't exist
+UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
+
+
+# ============================================================
+# CHECK REQUIRED MODEL FILES
+# ============================================================
+
+if not VGG_MODEL_PATH.exists():
+    raise FileNotFoundError(
+        f"VGG model not found: {VGG_MODEL_PATH}"
+    )
+
+if not DECODER_MODEL_PATH.exists():
+    raise FileNotFoundError(
+        f"Decoder model not found: {DECODER_MODEL_PATH}"
+    )
+
+print("========================================")
+print("Project directory:", BASE_DIR)
+print("VGG model:", VGG_MODEL_PATH)
+print("Decoder model:", DECODER_MODEL_PATH)
+print("========================================")
 
 
 # ============================================================
@@ -69,8 +117,8 @@ class UploadForm(FlaskForm):
     )
 
     # IMPORTANT:
-    # This must be "submit", not "sumbit_field"
-    # if your HTML uses {{ form.submit() }}
+    # This must be "submit" if your HTML uses:
+    # {{ form.submit() }}
     submit = SubmitField("Transfer Style")
 
 
@@ -86,7 +134,10 @@ print("========================================")
 print("Using device:", device)
 
 if torch.cuda.is_available():
-    print("GPU:", torch.cuda.get_device_name(0))
+    print(
+        "GPU:",
+        torch.cuda.get_device_name(0)
+    )
 else:
     print("GPU: None - running on CPU")
 
@@ -97,31 +148,36 @@ print("========================================")
 # LOAD MODELS
 # ============================================================
 
+print("Loading VGG encoder...")
+
 encoder = VGGEncoder(
-    "vgg_normalised.pth"
+    str(VGG_MODEL_PATH)
 ).to(device)
+
+
+print("Loading decoder...")
 
 decoder = Decoder().to(device)
 
 
-decoder_path = (
-    "C:/Users/Lenovo/OneDrive/Desktop/NST/"
-    "experiment/trial3/decoder_final.pth"
+print("Loading decoder checkpoint...")
+
+decoder_state = torch.load(
+    str(DECODER_MODEL_PATH),
+    map_location=device
 )
 
 decoder.load_state_dict(
-    torch.load(
-        decoder_path,
-        map_location=device
-    )
+    decoder_state
 )
 
 
 encoder.eval()
 decoder.eval()
 
-
+print("========================================")
 print("Models loaded successfully.")
+print("========================================")
 
 
 # ============================================================
@@ -161,37 +217,51 @@ def style_transfer(
         transforms.ToTensor()
     ])
 
-    # Content image
+
+    # --------------------------------------------------------
+    # CONTENT IMAGE
+    # --------------------------------------------------------
+
     content_tensor = content_transform(
         content_image
     ).unsqueeze(0).to(device)
 
-    # Style image
+
+    # --------------------------------------------------------
+    # STYLE IMAGE
+    # --------------------------------------------------------
+
     style_tensor = style_transform(
         style_image
     ).unsqueeze(0).to(device)
+
+
+    # --------------------------------------------------------
+    # NEURAL STYLE TRANSFER
+    # --------------------------------------------------------
 
     with torch.no_grad():
 
         # Encode content
         content_feats = encoder(
             content_tensor,
-            is_test = True
-           
+            is_test=True
         )
+
 
         # Encode style
         style_feats = encoder(
             style_tensor,
-            is_test = True
-            
+            is_test=True
         )
+
 
         # AdaIN
         stylized_feats = adaptive_instance_normalization(
             content_feats,
             style_feats
         )
+
 
         # Alpha blending
         stylized_feats = (
@@ -200,10 +270,12 @@ def style_transfer(
             (1 - alpha) * content_feats
         )
 
+
         # Decode
         stylized_image = decoder(
             stylized_feats
         )
+
 
         return stylized_image
 
@@ -239,11 +311,13 @@ def index():
     style_filename = None
     error = None
 
-    # --------------------------------------------------------
+
+    # ========================================================
     # FORM SUBMITTED
-    # --------------------------------------------------------
+    # ========================================================
 
     if form.validate_on_submit():
+
 
         # ====================================================
         # CONTENT IMAGE
@@ -251,7 +325,8 @@ def index():
 
         if (
             form.content.data
-            and form.content.data.filename
+            and
+            form.content.data.filename
         ):
 
             if allowed_file(
@@ -262,20 +337,28 @@ def index():
                     form.content.data.filename
                 )
 
-                content_path = os.path.join(
-                    app.config["UPLOAD_FOLDER"],
-                    content_filename
+
+                content_path = (
+                    UPLOAD_FOLDER
+                    / content_filename
                 )
 
+
                 form.content.data.save(
+                    str(content_path)
+                )
+
+
+                form.content_path.data = str(
                     content_path
                 )
 
-                form.content_path.data = content_path
-
             else:
 
-                error = "Invalid content image format."
+                error = (
+                    "Invalid content image format. "
+                    "Use PNG, JPG or JPEG."
+                )
 
         else:
 
@@ -294,7 +377,8 @@ def index():
 
         if (
             form.style.data
-            and form.style.data.filename
+            and
+            form.style.data.filename
         ):
 
             if allowed_file(
@@ -305,22 +389,30 @@ def index():
                     form.style.data.filename
                 )
 
-                style_path = os.path.join(
-                    app.config["UPLOAD_FOLDER"],
-                    style_filename
+
+                style_path = (
+                    UPLOAD_FOLDER
+                    / style_filename
                 )
 
+
                 form.style.data.save(
-                    style_path
+                    str(style_path)
                 )
+
 
                 # IMPORTANT:
                 # style_path, NOT content_path
-                form.style_path.data = style_path
+                form.style_path.data = str(
+                    style_path
+                )
 
             else:
 
-                error = "Invalid style image format."
+                error = (
+                    "Invalid style image format. "
+                    "Use PNG, JPG or JPEG."
+                )
 
         else:
 
@@ -339,33 +431,47 @@ def index():
 
         if (
             content_filename
-            and style_filename
-            and not error
+            and
+            style_filename
+            and
+            not error
         ):
 
-            content_path = os.path.join(
-                app.config["UPLOAD_FOLDER"],
-                content_filename
+            content_path = (
+                UPLOAD_FOLDER
+                / content_filename
             )
 
-            style_path = os.path.join(
-                app.config["UPLOAD_FOLDER"],
-                style_filename
+            style_path = (
+                UPLOAD_FOLDER
+                / style_filename
             )
+
 
             try:
 
-                # Load images
+                # ------------------------------------------------
+                # Load content image
+                # ------------------------------------------------
+
                 content_image = Image.open(
                     content_path
                 ).convert("RGB")
+
+
+                # ------------------------------------------------
+                # Load style image
+                # ------------------------------------------------
 
                 style_image = Image.open(
                     style_path
                 ).convert("RGB")
 
 
+                # ------------------------------------------------
                 # Get alpha
+                # ------------------------------------------------
+
                 alpha = (
                     float(form.alpha.data)
                     if form.alpha.data is not None
@@ -373,16 +479,25 @@ def index():
                 )
 
 
+                # ------------------------------------------------
                 # Keep alpha between 0 and 1
+                # ------------------------------------------------
+
                 alpha = max(
                     0.0,
                     min(1.0, alpha)
                 )
 
 
-                print("Starting style transfer...")
+                print(
+                    "Starting style transfer..."
+                )
 
+
+                # ------------------------------------------------
                 # Run NST
+                # ------------------------------------------------
+
                 stylized_image = style_transfer(
                     content_image,
                     style_image,
@@ -393,20 +508,27 @@ def index():
                 )
 
 
+                # ------------------------------------------------
                 # Output filename
+                # ------------------------------------------------
+
                 result_filename = (
                     "stylized_"
-                    + content_filename
+                    +
+                    content_filename
                 )
 
 
-                result_path = os.path.join(
-                    app.config["UPLOAD_FOLDER"],
-                    result_filename
+                result_path = (
+                    UPLOAD_FOLDER
+                    / result_filename
                 )
 
 
+                # ------------------------------------------------
                 # Save result
+                # ------------------------------------------------
+
                 save_image(
                     stylized_image,
                     result_path
@@ -451,7 +573,7 @@ def index():
 def send_image(filename):
 
     return send_from_directory(
-        app.config["UPLOAD_FOLDER"],
+        str(UPLOAD_FOLDER),
         filename
     )
 
@@ -462,7 +584,25 @@ def send_image(filename):
 
 @app.route("/examples/<path:filename>")
 def send_example(filename):
-    return send_from_directory(EXAMPLES_FOLDER, filename)
+
+    return send_from_directory(
+        str(EXAMPLES_FOLDER),
+        filename
+    )
+
+
+# ============================================================
+# HEALTH CHECK
+# ============================================================
+
+@app.route("/health")
+def health():
+
+    return {
+        "status": "ok",
+        "device": str(device),
+        "models_loaded": True
+    }
 
 
 # ============================================================
@@ -471,8 +611,15 @@ def send_example(filename):
 
 if __name__ == "__main__":
 
+    port = int(
+        os.environ.get(
+            "PORT",
+            5000
+        )
+    )
+
     app.run(
-        host="127.0.0.1",
-        port=5000,
-        debug=True
+        host="0.0.0.0",
+        port=port,
+        debug=False
     )
