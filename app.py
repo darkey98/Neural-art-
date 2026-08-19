@@ -577,18 +577,7 @@ def send_image(filename):
         filename
     )
 
-
-# ============================================================
-# SERVE EXAMPLE IMAGES
-# ============================================================
-
-@app.route("/examples/<path:filename>")
-def send_example(filename):
-
-    return send_from_directory(
-        str(EXAMPLES_FOLDER),
-        filename
-    )
+ 
 
 
 # ============================================================
