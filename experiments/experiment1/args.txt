@@ -1,0 +1,4 @@
+content_dir: C:/Users/Lenovo/OneDrive/Desktop/NST/content_data/train2017
+style_dir: C:/Users/Lenovo/OneDrive/Desktop/NST/style_data
+vgg: C:/Users/Lenovo/OneDrive/Desktop/NST/vgg_normalised.pth
+experiment: experiment1
