@@ -209,12 +209,12 @@ def style_transfer(
 ):
 
     content_transform = transforms.Compose([
-        transforms.Resize((512, 512)),
+        transforms.Resize((256, 256),antialias=True),
         transforms.ToTensor()
     ])
 
     style_transform = transforms.Compose([
-        transforms.Resize((512, 512)),
+        transforms.Resize((256, 256),antialias=True),
         transforms.ToTensor()
     ])
 
